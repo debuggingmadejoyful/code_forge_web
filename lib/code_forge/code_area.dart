@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import '../LSP/lsp.dart';
 import 'controller.dart';
+import 'custom_completion.dart';
 import 'find_controller.dart';
 import 'scroll.dart';
 import 'styling.dart';
@@ -508,7 +509,14 @@ class _CodeForgeState extends State<CodeForge> with TickerProviderStateMixin {
         }
       }
     } else if (widget.initialText != null && widget.initialText!.isNotEmpty) {
-      _controller.text = widget.initialText!;
+      // Only set initialText if we created an internal controller OR if the
+      // external controller is empty. This prevents resetting user's text
+      // when the widget rebuilds (e.g., during resize/layout changes).
+      final isInternalController = widget.controller == null;
+      final isExternalControllerEmpty = widget.controller != null && _controller.text.isEmpty;
+      if (isInternalController || isExternalControllerEmpty) {
+        _controller.text = widget.initialText!;
+      }
     }
 
     _controllerListener = () {
@@ -730,6 +738,53 @@ class _CodeForgeState extends State<CodeForge> with TickerProviderStateMixin {
         TextSelection.collapsed(offset: newOffset),
       );
     }
+  }
+
+  /// Builds an icon widget for a CompletionItem based on its kind
+  Widget _buildCompletionItemIcon(CompletionItemKind? kind) {
+    IconData iconData;
+    Color iconColor;
+    
+    switch (kind) {
+      case CompletionItemKind.keyword:
+        iconData = Icons.key;
+        iconColor = Colors.blue;
+      case CompletionItemKind.function:
+        iconData = Icons.functions;
+        iconColor = Colors.purple;
+      case CompletionItemKind.variable:
+        iconData = Icons.abc;
+        iconColor = Colors.lightBlue;
+      case CompletionItemKind.field:
+        iconData = Icons.data_array;
+        iconColor = Colors.teal;
+      case CompletionItemKind.classKind:
+        iconData = Icons.class_;
+        iconColor = Colors.orange;
+      case CompletionItemKind.interface:
+        iconData = Icons.account_tree;
+        iconColor = Colors.yellow;
+      case CompletionItemKind.module:
+        iconData = Icons.folder;
+        iconColor = Colors.brown;
+      case CompletionItemKind.property:
+        iconData = Icons.settings;
+        iconColor = Colors.green;
+      case CompletionItemKind.method:
+        iconData = Icons.code;
+        iconColor = Colors.deepPurple;
+      case CompletionItemKind.snippet:
+        iconData = Icons.snippet_folder;
+        iconColor = Colors.pink;
+      case CompletionItemKind.text:
+        iconData = Icons.text_fields;
+        iconColor = Colors.grey;
+      default:
+        iconData = Icons.circle;
+        iconColor = Colors.grey;
+    }
+    
+    return Icon(iconData, size: 16, color: iconColor);
   }
 
   Widget _buildContextMenu() {
@@ -1215,6 +1270,8 @@ class _CodeForgeState extends State<CodeForge> with TickerProviderStateMixin {
 
                                           if (event is KeyDownEvent ||
                                               event is KeyRepeatEvent) {
+                                            // Debug logging for key events
+                                            debugPrint('[CodeForge] Key event: ${event.logicalKey.keyLabel}');
                                             final isShiftPressed =
                                                 HardwareKeyboard
                                                     .instance
@@ -1701,6 +1758,16 @@ class _CodeForgeState extends State<CodeForge> with TickerProviderStateMixin {
                                               case LogicalKeyboardKey.enter:
                                                 if (_aiNotifier.value != null) {
                                                   _aiNotifier.value = null;
+                                                }
+                                                break;
+                                              case LogicalKeyboardKey.space:
+                                                // On Flutter Web, space key can trigger browser scrolling
+                                                // We handle it explicitly to prevent that while still inserting the space
+                                                if (kIsWeb && !_readOnly && !isCtrlPressed && !isShiftPressed) {
+                                                  debugPrint('[CodeForge] Handling space key explicitly for web');
+                                                  _controller.insertAtCurrentCursor(' ');
+                                                  _commonKeyFunctions();
+                                                  return KeyEventResult.handled;
                                                 }
                                                 break;
                                               default:
@@ -2251,11 +2318,14 @@ class _CodeForgeState extends State<CodeForge> with TickerProviderStateMixin {
                                                         } else {
                                                           _sugSelIndex = indx;
                                                         }
-                                                        final text =
-                                                            item
-                                                                is LspCompletion
-                                                            ? item.label
-                                                            : item as String;
+                                                        String text;
+                                                        if (item is LspCompletion) {
+                                                          text = item.label;
+                                                        } else if (item is CompletionItem) {
+                                                          text = item.insertText ?? item.label;
+                                                        } else {
+                                                          text = item as String;
+                                                        }
                                                         _controller
                                                             .insertAtCurrentCursor(
                                                               text,
@@ -2347,6 +2417,70 @@ class _CodeForgeState extends State<CodeForge> with TickerProviderStateMixin {
                                                                             ?.withAlpha(
                                                                               150,
                                                                             ),
+                                                                      ),
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .right,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ],
+                                                      if (item is CompletionItem) ...[
+                                                        _buildCompletionItemIcon(item.kind),
+                                                        const SizedBox(width: 8),
+                                                        Expanded(
+                                                          flex: 3,
+                                                          child: Text(
+                                                            item.label,
+                                                            style:
+                                                                _suggestionStyle.labelTextStyle?.copyWith(
+                                                                  color:
+                                                                      ((!_isMobile &&
+                                                                              (indx ==
+                                                                                  _sugSelIndex)) ||
+                                                                          _controller.currentlySelectedSuggestion ==
+                                                                              indx)
+                                                                      ? Colors.white
+                                                                      : _suggestionStyle
+                                                                            .labelTextStyle
+                                                                            ?.color,
+                                                                ) ??
+                                                                _suggestionStyle.textStyle.copyWith(
+                                                                  color:
+                                                                      ((!_isMobile &&
+                                                                              (indx ==
+                                                                                  _sugSelIndex)) ||
+                                                                          _controller.currentlySelectedSuggestion ==
+                                                                              indx)
+                                                                      ? Colors.white
+                                                                      : _suggestionStyle
+                                                                            .textStyle
+                                                                            .color,
+                                                                ),
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                        ),
+                                                        if (item.detail != null) ...[
+                                                          const SizedBox(width: 8),
+                                                          Expanded(
+                                                            flex: 2,
+                                                            child: Text(
+                                                              item.detail!,
+                                                              style:
+                                                                  _suggestionStyle
+                                                                      .detailTextStyle ??
+                                                                  _suggestionStyle
+                                                                      .textStyle
+                                                                      .copyWith(
+                                                                        color: _suggestionStyle
+                                                                            .textStyle
+                                                                            .color
+                                                                            ?.withAlpha(150),
                                                                       ),
                                                               overflow:
                                                                   TextOverflow
@@ -3030,6 +3164,9 @@ class _CodeForgeState extends State<CodeForge> with TickerProviderStateMixin {
 
     if (selected is LspCompletion) {
       insertText = selected.label;
+    } else if (selected is CompletionItem) {
+      // Handle custom completion provider items
+      insertText = selected.insertText ?? selected.label;
     } else if (selected is Map) {
       insertText = selected['insertText'] ?? selected['label'] ?? '';
     } else if (selected is String) {
